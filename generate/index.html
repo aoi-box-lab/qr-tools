@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>QR生成</title>
+<style>body{font-family:sans-serif}canvas{border:1px solid #000}</style>
+<script src="../lib/bwip-js-min.js"></script>
+</head>
+<body>
+<h1>QR生成</h1>
+<textarea id="text" rows="4" cols="40">ちくわ</textarea><br>
+<select id="kind">
+<option value="model1">モデル1</option>
+<option value="qrcode">モデル2</option>
+<option value="microqrcode">マイクロQR</option>
+<option value="rectangularmicroqrcode">rMQR</option>
+</select>
+<select id="level">
+<option>L</option>
+<option selected>M</option>
+<option>Q</option>
+<option>H</option>
+</select>
+<button onclick="make()">生成</button>
+<button onclick="save()">PNG保存</button>
+<p id="msg"></p>
+<canvas id="canvas"></canvas>
+<script>
+// rMQRの大きさ一覧（小さい順）
+const rmqrSizes = [
+  "R7x43","R7x59","R7x77","R7x99","R7x139",
+  "R9x43","R9x59","R9x77","R9x99","R9x139",
+  "R11x27","R11x43","R11x59","R11x77","R11x99","R11x139",
+  "R13x27","R13x43","R13x59","R13x77","R13x99","R13x139",
+  "R15x43","R15x59","R15x77","R15x99","R15x139",
+  "R17x43","R17x59","R17x77","R17x99","R17x139"
+];
+
+function draw(kind, text, level, version) {
+  const options = {
+    bcid: kind, text: text, scale: 8, eclevel: level,
+    backgroundcolor: "FFFFFF", paddingwidth: 16, paddingheight: 16
+  };
+  if (version) options.version = version;
+  bwipjs.toCanvas("canvas", options);
+}
+
+function make() {
+  const text = document.getElementById("text").value;
+  const kind = document.getElementById("kind").value;
+  const level = document.getElementById("level").value;
+  const msg = document.getElementById("msg");
+  msg.textContent = "";
+  try {
+    if (kind === "model1") {
+      makeModel1(text, level);
+    } else if (kind === "rectangularmicroqrcode") {
+      makeRmqr(text, level);
+    } else {
+      draw(kind, text, level, null);
+    }
+  } catch (e) {
+    msg.textContent = "生成できません: " + e.message;
+  }
+}
+
+// rMQRは小さい順に試して、入る大きさを使う
+function makeRmqr(text, level) {
+  for (const size of rmqrSizes) {
+    try {
+      draw("rectangularmicroqrcode", text, level, size);
+      document.getElementById("msg").textContent = size;
+      return;
+    } catch (e) {
+      // 入らなければ次の大きさ
+    }
+  }
+  throw new Error("文章が長すぎます");
+}
+
+function save() {
+  const a = document.createElement("a");
+  a.href = document.getElementById("canvas").toDataURL("image/png");
+  a.download = "qr.png";
+  a.click();
+}
+// ---- モデル1 ----
+// [誤り訂正の個数, ブロック数, 1ブロックのデータ個数] を L,M,Q,H の順に
+const model1Table = [
+  [[7,1,19],[10,1,16],[13,1,13],[17,1,9]],
+  [[10,1,36],[16,1,30],[22,1,24],[30,1,16]],
+  [[15,1,57],[28,1,44],[36,1,36],[48,1,24]],
+  [[20,1,80],[40,1,60],[50,1,50],[66,1,34]],
+  [[26,1,108],[52,1,82],[66,1,68],[44,2,23]],
+  [[34,1,136],[32,2,53],[42,2,43],[56,2,29]],
+  [[42,1,170],[40,2,66],[52,2,54],[46,3,24]],
+  [[24,2,104],[48,2,80],[64,2,64],[56,3,29]],
+  [[30,2,123],[60,2,93],[50,3,52],[68,3,34]],
+  [[34,2,145],[68,2,111],[58,3,61],[58,4,31]],
+  [[40,2,168],[40,4,64],[52,4,52],[54,5,29]],
+  [[46,2,192],[46,4,73],[58,4,61],[62,5,33]],
+  [[36,3,144],[52,4,83],[66,4,69],[58,6,32]],
+  [[40,3,163],[60,4,92],[60,5,62],[66,6,35]]
+];
+const model1Total = [26,46,72,100,134,170,212,256,306,358,416,476,542,610];
+
+// GF(256) の掛け算
+const gfExp = [];
+const gfLog = [];
+{
+  let x = 1;
+  for (let i = 0; i < 255; i++) {
+    gfExp[i] = x;
+    gfLog[x] = i;
+    x = x << 1;
+    if (x & 0x100) x = x ^ 0x11d;
+  }
+  for (let i = 255; i < 512; i++) gfExp[i] = gfExp[i - 255];
+}
+function gfMul(a, b) {
+  if (a === 0 || b === 0) return 0;
+  return gfExp[gfLog[a] + gfLog[b]];
+}
+
+// 誤り訂正を計算する
+function makeEcc(data, count) {
+  let gen = [1];
+  for (let i = 0; i < count; i++) {
+    const next = new Array(gen.length + 1).fill(0);
+    for (let j = 0; j < gen.length; j++) {
+      next[j] = next[j] ^ gen[j];
+      next[j + 1] = next[j + 1] ^ gfMul(gen[j], gfExp[i]);
+    }
+    gen = next;
+  }
+  const box = new Array(count).fill(0);
+  for (const value of data) {
+    const factor = value ^ box.shift();
+    box.push(0);
+    for (let i = 0; i < count; i++) {
+      box[i] = box[i] ^ gfMul(gen[i + 1], factor);
+    }
+  }
+  return box;
+}
+
+// 文章をデータのコードワードにする
+function model1Data(bytes, version, dataCount) {
+  const bits = [];
+  function put(value, length) {
+    for (let i = length - 1; i >= 0; i--) bits.push((value >> i) & 1);
+  }
+  put(0, 4);                 // 先頭の4ビット
+  put(0b0100, 4);            // バイトモード
+  put(bytes.length, version <= 9 ? 8 : 16);
+  for (const b of bytes) put(b, 8);
+  const capacity = dataCount * 8;
+  if (bits.length > capacity) return null;
+  put(0, Math.min(4, capacity - bits.length));  // 終端
+  while (bits.length % 8 !== 0) bits.push(0);
+  const pads = [0xec, 0x11];
+  for (let i = 0; bits.length < capacity; i++) put(pads[i % 2], 8);
+  const data = [];
+  for (let i = 0; i < capacity; i += 8) {
+    let value = 0;
+    for (let j = 0; j < 8; j++) value = value * 2 + bits[i + j];
+    data.push(value);
+  }
+  return data;
+}
+
+// コードワードを置く場所の一覧（1個につき8マス）
+function model1Places(size) {
+  const places = [];
+  const columns = Math.floor(size / 4) + 3;
+  for (let j = 0; j < columns; j++) {
+    if (j <= 1) {
+      // 右側の縦型
+      const rows = Math.floor((size - 8) / 4);
+      for (let i = 0; i < rows; i++) {
+        if (j === 0 && i % 2 === 0 && i > 0 && i < rows - 1) continue;
+        const cells = [];
+        for (let b = 0; b < 8; b++) {
+          cells.push([size - 1 - j * 2 - b % 2, size - 1 - i * 4 - Math.floor(b / 2)]);
+        }
+        places.push(cells);
+      }
+    } else if (columns - j <= 4) {
+      // 左側の縦型
+      const rows = Math.floor((size - 16) / 4);
+      for (let i = 0; i < rows; i++) {
+        const x = (columns - j - 1) * 2 + 1 + (columns - j === 4 ? 1 : 0);
+        const cells = [];
+        for (let b = 0; b < 8; b++) {
+          cells.push([x - b % 2, size - 9 - i * 4 - Math.floor(b / 2)]);
+        }
+        places.push(cells);
+      }
+    } else {
+      // 真ん中の横型
+      const rows = Math.floor(size / 2);
+      for (let i = 0; i < rows; i++) {
+        if (j === 2 && i >= rows - 4) continue;
+        if (i === 0 && j % 2 === 1 && j + 1 !== columns - 4) continue;
+        const x = size - 5 - (j - 2) * 4;
+        const y = size - 1 - i * 2 - (i >= rows - 3 ? 1 : 0);
+        const cells = [];
+        for (let b = 0; b < 8; b++) {
+          cells.push([x - b % 4, y - Math.floor(b / 4)]);
+        }
+        places.push(cells);
+      }
+    }
+  }
+  return places;
+}
+
+function maskBit(mask, row, col) {
+  if (mask === 0) return (row + col) % 2 === 0;
+  if (mask === 1) return row % 2 === 0;
+  if (mask === 2) return col % 3 === 0;
+  if (mask === 3) return (row + col) % 3 === 0;
+  if (mask === 4) return (Math.floor(row / 2) + Math.floor(col / 3)) % 2 === 0;
+  if (mask === 5) return (row * col) % 2 + (row * col) % 3 === 0;
+  if (mask === 6) return ((row * col) % 2 + (row * col) % 3) % 2 === 0;
+  return ((row + col) % 2 + (row * col) % 3) % 2 === 0;
+}
+
+// 土台（ファインダ・タイミング・フォーマット情報）を描く
+function drawBase(grid, size, level, mask) {
+  function finder(x0, y0) {
+    for (let dy = 0; dy < 7; dy++) {
+      for (let dx = 0; dx < 7; dx++) {
+        const edge = dx === 0 || dx === 6 || dy === 0 || dy === 6;
+        const center = dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4;
+        grid[y0 + dy][x0 + dx] = edge || center ? 1 : 0;
+      }
+    }
+  }
+  finder(0, 0);
+  finder(size - 7, 0);
+  finder(0, size - 7);
+  for (let i = 8; i < size - 8; i++) {
+    grid[6][i] = i % 2 === 0 ? 1 : 0;
+    grid[i][6] = i % 2 === 0 ? 1 : 0;
+  }
+  // フォーマット情報 15ビット
+  const levelBits = { L: 0b01, M: 0b00, Q: 0b11, H: 0b10 }[level];
+  const data = (levelBits << 3) | mask;
+  let rest = data << 10;
+  for (let shift = 14; shift >= 10; shift--) {
+    if (rest & (1 << shift)) rest = rest ^ (0b10100110111 << (shift - 10));
+  }
+  const format = ((data << 10) | rest) ^ 0x2825;
+  function bit(k) { return (format >> k) & 1; }
+  const pos1 = [[8,0],[8,1],[8,2],[8,3],[8,4],[8,5],[8,7],[8,8],
+                [7,8],[5,8],[4,8],[3,8],[2,8],[1,8],[0,8]];
+  pos1.forEach(function (pos, i) { grid[pos[1]][pos[0]] = bit(i); });
+  for (let i = 0; i < 8; i++) grid[8][size - 1 - i] = bit(i);
+  for (let i = 8; i < 15; i++) grid[size - 15 + i][8] = bit(i);
+  grid[size - 8][8] = 1;
+}
+
+// 黒の割合と固まりで点数を付ける（小さいほど良い）
+function penalty(grid, size) {
+  let score = 0;
+  let dark = 0;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      dark += grid[y][x];
+      if (x + 1 < size && y + 1 < size &&
+          grid[y][x] === grid[y][x + 1] &&
+          grid[y][x] === grid[y + 1][x] &&
+          grid[y][x] === grid[y + 1][x + 1]) score += 3;
+    }
+  }
+  score += Math.abs(dark * 100 / (size * size) - 50);
+  return score;
+}
+
+function makeModel1(text, level) {
+  const bytes = new TextEncoder().encode(text);
+  const levelIndex = "LMQH".indexOf(level);
+  for (let version = 1; version <= 14; version++) {
+    const spec = model1Table[version - 1][levelIndex];
+    const eccCount = spec[0], blockCount = spec[1], blockData = spec[2];
+    const data = model1Data(bytes, version, blockCount * blockData);
+    if (data === null) continue;
+    // ブロックごとに誤り訂正を作る
+    const codewords = data.slice();
+    for (let i = 0; i < blockCount; i++) {
+      const block = data.slice(i * blockData, (i + 1) * blockData);
+      codewords.push.apply(codewords, makeEcc(block, eccCount));
+    }
+    while (codewords.length < model1Total[version - 1]) codewords.push(0);
+    const size = 17 + 4 * version;
+    const places = model1Places(size);
+    // マスク8種類から一番良いものを選ぶ
+    let best = null;
+    for (let mask = 0; mask < 8; mask++) {
+      const grid = [];
+      for (let y = 0; y < size; y++) grid.push(new Array(size).fill(0));
+      places.forEach(function (cells, index) {
+        cells.forEach(function (cell, b) {
+          let value = (codewords[index] >> (7 - b)) & 1;
+          if (index === 0 && b < 4) value = 0;  // 右下の角は空ける
+          else if (maskBit(mask, cell[1], cell[0])) value = value ^ 1;
+          grid[cell[1]][cell[0]] = value;
+        });
+      });
+      drawBase(grid, size, level, mask);
+      const score = penalty(grid, size);
+      if (best === null || score < best.score) best = { grid: grid, score: score };
+    }
+    drawGrid(best.grid, size);
+    document.getElementById("msg").textContent = "バージョン" + version;
+    return;
+  }
+  throw new Error("文章が長すぎます");
+}
+
+function drawGrid(grid, size) {
+  const scale = 8;
+  const margin = 4;
+  const canvas = document.getElementById("canvas");
+  canvas.width = (size + margin * 2) * scale;
+  canvas.height = (size + margin * 2) * scale;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "#000000";
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (grid[y][x]) {
+        ctx.fillRect((x + margin) * scale, (y + margin) * scale, scale, scale);
+      }
+    }
+  }
+}
+
+</script>
+</body>
+</html>
