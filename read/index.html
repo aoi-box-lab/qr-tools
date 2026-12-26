@@ -20,7 +20,7 @@
 <p id="msg"></p>
 <textarea id="result" rows="6" cols="40"></textarea>
 <script>
-ZXingWASM.prepareZXingModule({ locateFile: (path) => "../lib/" + path });
+ZXingWASM.prepareZXingModule({ overrides: { locateFile: (path) => "../lib/" + path } });
 async function read() {
   const file = document.getElementById("file").files[0];
   const msg = document.getElementById("msg");
