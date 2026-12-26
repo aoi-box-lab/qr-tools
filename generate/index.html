@@ -9,7 +9,7 @@
 <body>
 <h1>QR生成</h1>
 <textarea id="text" rows="4" cols="40">ちくわ</textarea><br>
-<select id="kind">
+<select id="kind" onchange="updateLevels()">
 <option value="model1">モデル1</option>
 <option value="qrcode">モデル2</option>
 <option value="microqrcode">マイクロQR</option>
@@ -51,7 +51,11 @@ function make() {
   const level = document.getElementById("level").value;
   const msg = document.getElementById("msg");
   msg.textContent = "";
+  clearCanvas();
   try {
+    if (text === "") throw new Error("文章を入れてください");
+    if (kind === "microqrcode" && level === "H") throw new Error("マイクロQRにHはありません");
+    if (kind === "rectangularmicroqrcode" && (level === "L" || level === "Q")) throw new Error("rMQRはMかHだけです");
     if (kind === "model1") {
       makeModel1(text, level);
     } else if (kind === "rectangularmicroqrcode") {
@@ -60,8 +64,26 @@ function make() {
       draw(kind, text, level, null);
     }
   } catch (e) {
+    clearCanvas();
     msg.textContent = "生成できません: " + e.message;
   }
+}
+
+// 種類に無い誤り訂正レベルは選べなくする
+function updateLevels() {
+  const kind = document.getElementById("kind").value;
+  const level = document.getElementById("level");
+  for (const option of level.options) {
+    option.disabled =
+      (kind === "microqrcode" && option.value === "H") ||
+      (kind === "rectangularmicroqrcode" && (option.value === "L" || option.value === "Q"));
+  }
+  if (level.selectedOptions[0].disabled) level.value = "M";
+}
+
+function clearCanvas() {
+  const canvas = document.getElementById("canvas");
+  canvas.width = canvas.width;
 }
 
 // rMQRは小さい順に試して、入る大きさを使う
@@ -227,7 +249,7 @@ function maskBit(mask, row, col) {
 }
 
 // 土台（ファインダ・タイミング・フォーマット情報）を描く
-function drawBase(grid, size, level, mask) {
+function drawBase(grid, size, level, mask, version) {
   function finder(x0, y0) {
     for (let dy = 0; dy < 7; dy++) {
       for (let dx = 0; dx < 7; dx++) {
@@ -259,6 +281,19 @@ function drawBase(grid, size, level, mask) {
   for (let i = 0; i < 8; i++) grid[8][size - 1 - i] = bit(i);
   for (let i = 8; i < 15; i++) grid[size - 15 + i][8] = bit(i);
   grid[size - 8][8] = 1;
+  // バージョン7以上は、読み取り機がモデル2のバージョン情報を探す
+  // 無いと捨てられてしまうので、その場所に書いておく
+  // つぶれるデータは誤り訂正で直る
+  if (version >= 7) {
+    const versionBits = [0x07c94,0x085bc,0x09a99,0x0a4d3,0x0bbf6,0x0c762,0x0d847,0x0e60d][version - 7];
+    let i = 17;
+    for (let y = 5; y >= 0; y--) {
+      for (let x = size - 9; x >= size - 11; x--) {
+        grid[y][x] = (versionBits >> i) & 1;
+        i--;
+      }
+    }
+  }
 }
 
 // 黒の割合と固まりで点数を付ける（小さいほど良い）
@@ -308,7 +343,7 @@ function makeModel1(text, level) {
           grid[cell[1]][cell[0]] = value;
         });
       });
-      drawBase(grid, size, level, mask);
+      drawBase(grid, size, level, mask, version);
       const score = penalty(grid, size);
       if (best === null || score < best.score) best = { grid: grid, score: score };
     }
