@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>QR読み取り</title>
+<style>body{font-family:sans-serif}</style>
+<script src="../lib/zxing-reader.js"></script>
+</head>
+<body>
+<h1>QR読み取り</h1>
+<p>モデル1・モデル2・マイクロQR・rMQR対応</p>
+<input type="file" id="file" accept="image/*">
+<button onclick="read()">読み取る</button>
+<p>
+<button onclick="startCamera()">カメラ開始</button>
+<button onclick="stopCamera()">カメラ停止</button>
+</p>
+<video id="video" playsinline style="max-width:100%"></video>
+<canvas id="canvas" hidden></canvas>
+<p id="msg"></p>
+<textarea id="result" rows="6" cols="40"></textarea>
+<script>
+ZXingWASM.prepareZXingModule({ locateFile: (path) => "../lib/" + path });
+async function read() {
+  const file = document.getElementById("file").files[0];
+  const msg = document.getElementById("msg");
+  const result = document.getElementById("result");
+  if (!file) {
+    msg.textContent = "画像を選んでください";
+    return;
+  }
+  msg.textContent = "読み取り中";
+  try {
+    const found = await ZXingWASM.readBarcodes(file, {
+      formats: ["QRCode", "MicroQRCode", "RMQRCode"],
+      tryHarder: true
+    });
+    if (found.length === 0) {
+      msg.textContent = "読めませんでした";
+      result.value = "";
+    } else {
+      msg.textContent = found[0].format;
+      result.value = found[0].text;
+    }
+  } catch (e) {
+    msg.textContent = "エラー: " + e.message;
+  }
+}
+
+let stream = null;
+let timer = null;
+let busy = false;
+
+async function startCamera() {
+  const msg = document.getElementById("msg");
+  const video = document.getElementById("video");
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "environment" }
+    });
+  } catch (e) {
+    msg.textContent = "カメラが使えません: " + e.message;
+    return;
+  }
+  video.srcObject = stream;
+  await video.play();
+  msg.textContent = "カメラ読み取り中";
+  timer = setInterval(readFrame, 500);
+}
+
+function stopCamera() {
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+  }
+  if (stream) {
+    for (const track of stream.getTracks()) {
+      track.stop();
+    }
+    stream = null;
+  }
+  document.getElementById("video").srcObject = null;
+}
+
+async function readFrame() {
+  if (busy) return;
+  busy = true;
+  const video = document.getElementById("video");
+  const canvas = document.getElementById("canvas");
+  const msg = document.getElementById("msg");
+  const result = document.getElementById("result");
+  try {
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext("2d").drawImage(video, 0, 0);
+    const blob = await new Promise(done => canvas.toBlob(done));
+    const found = await ZXingWASM.readBarcodes(blob, {
+      formats: ["QRCode", "MicroQRCode", "RMQRCode"],
+      tryHarder: true
+    });
+    if (found.length > 0) {
+      msg.textContent = found[0].format;
+      result.value = found[0].text;
+      stopCamera();
+    }
+  } catch (e) {
+    msg.textContent = "エラー: " + e.message;
+    stopCamera();
+  }
+  busy = false;
+}
+</script>
+</body>
+</html>
