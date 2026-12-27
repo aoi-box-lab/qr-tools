@@ -9,7 +9,7 @@
 <body>
 <h1>QR生成</h1>
 <textarea id="text" rows="4" cols="40">ちくわ</textarea><br>
-<select id="kind" onchange="updateLevels()">
+<select id="kind" onchange="updateLevels();updateSizes()">
 <option value="model1">モデル1</option>
 <option value="qrcode">モデル2</option>
 <option value="microqrcode">マイクロQR</option>
@@ -21,6 +21,7 @@
 <option>Q</option>
 <option>H</option>
 </select>
+<select id="size"><option value="">自動</option></select>
 <button onclick="make()">生成</button>
 <button onclick="save()">PNG保存</button>
 <p id="msg"></p>
@@ -50,6 +51,7 @@ function make() {
   const text = document.getElementById("text").value;
   const kind = document.getElementById("kind").value;
   const level = document.getElementById("level").value;
+  const size = document.getElementById("size").value;
   const msg = document.getElementById("msg");
   msg.textContent = "";
   clearCanvas();
@@ -58,17 +60,41 @@ function make() {
     if (kind === "microqrcode" && level === "H") throw new Error("マイクロQRにHはありません");
     if (kind === "rectangularmicroqrcode" && (level === "L" || level === "Q")) throw new Error("rMQRはMかHだけです");
     if (kind === "model1") {
-      makeModel1(text, level);
+      makeModel1(text, level, size);
     } else if (kind === "rectangularmicroqrcode") {
-      makeRmqr(text, level);
+      makeRmqr(text, level, size);
     } else {
-      draw(kind, text, level, null);
+      draw(kind, text, level, size || null);
+      document.getElementById("msg").textContent = size ? (kind === "qrcode" ? "v" + size : size) : "自動";
     }
   } catch (e) {
     clearCanvas();
-    msg.textContent = "生成できません: " + e.message;
+    msg.textContent = "生成できません: 選んだ大きさに入りません（" + e.message + "）";
   }
 }
+
+// 種類ごとの大きさ一覧を作る
+function updateSizes() {
+  const kind = document.getElementById("kind").value;
+  const size = document.getElementById("size");
+  size.innerHTML = '<option value="">自動</option>';
+  let list = [];
+  if (kind === "model1") for (let v = 1; v <= 14; v++) list.push("v" + v);
+  if (kind === "qrcode") for (let v = 1; v <= 40; v++) list.push("v" + v);
+  if (kind === "microqrcode") list = ["M1", "M2", "M3", "M4"];
+  if (kind === "rectangularmicroqrcode") list = rmqrSizes.slice().sort(function (a, b) {
+      const pa = a.slice(1).split("x").map(Number);
+      const pb = b.slice(1).split("x").map(Number);
+      return pa[0] - pb[0] || pa[1] - pb[1];
+    });
+  for (const name of list) {
+    const option = document.createElement("option");
+    option.value = kind === "model1" || kind === "qrcode" ? name.slice(1) : name;
+    option.textContent = name;
+    size.appendChild(option);
+  }
+}
+updateSizes();
 
 // 種類に無い誤り訂正レベルは選べなくする
 function updateLevels() {
@@ -88,8 +114,9 @@ function clearCanvas() {
 }
 
 // rMQRは小さい順に試して、入る大きさを使う
-function makeRmqr(text, level) {
-  for (const size of rmqrSizes) {
+function makeRmqr(text, level, chosen) {
+  const list = chosen ? [chosen] : rmqrSizes;
+  for (const size of list) {
     try {
       draw("rectangularmicroqrcode", text, level, size);
       document.getElementById("msg").textContent = size;
@@ -314,10 +341,10 @@ function penalty(grid, size) {
   return score;
 }
 
-function makeModel1(text, level) {
+function makeModel1(text, level, chosen) {
   const bytes = new TextEncoder().encode(text);
   const levelIndex = "LMQH".indexOf(level);
-  for (let version = 1; version <= 14; version++) {
+  for (let version = chosen ? Number(chosen) : 1; version <= (chosen ? Number(chosen) : 14); version++) {
     const spec = model1Table[version - 1][levelIndex];
     const eccCount = spec[0], blockCount = spec[1], blockData = spec[2];
     const data = model1Data(bytes, version, blockCount * blockData);
